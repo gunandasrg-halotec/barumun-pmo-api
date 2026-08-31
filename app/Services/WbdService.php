@@ -410,13 +410,22 @@ class WbdService
                     $statusAfter[] = $newRemCost < 0 ? 'Over Budget' : 'On-Budget';
                 }
 
-                if ($statusBefore !== $statusAfter) {
+                // Penyesuaian sisa estimasi HARUS selalu diterapkan setiap rencana
+                // (volume/biaya) berubah — bukan hanya saat label status kebetulan
+                // berubah. Kalau digerbangi oleh perubahan label, item yang tetap
+                // "Berjalan / On-Budget" sebelum & sesudah revisi tidak pernah
+                // disesuaikan, sehingga sisa estimasinya tetap memakai patokan
+                // rencana LAMA dan memunculkan deviasi biaya palsu.
+                if ($deltaVolume != 0.0 || $deltaCost != 0.0) {
                     $entry['status_impact'] = [
                         'progress_entry_id' => $latestApproved->id,
                         'status_before' => implode(' / ', $statusBefore),
                         'status_after' => implode(' / ', $statusAfter),
                         'new_remaining_volume' => $newRemVol,
                         'new_remaining_cost' => $newRemCost,
+                        // Dipakai UI: hanya tampilkan badge peringatan ke Direksi
+                        // kalau label statusnya benar-benar berubah.
+                        'status_changed' => $statusBefore !== $statusAfter,
                     ];
                 }
             }
