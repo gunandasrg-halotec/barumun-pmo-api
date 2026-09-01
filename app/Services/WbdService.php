@@ -523,6 +523,8 @@ class WbdService
                             'remaining_volume' => $item['status_impact']['new_remaining_volume'],
                             'remaining_cost' => $item['status_impact']['new_remaining_cost'],
                         ]);
+                        // Sisa biaya bergeser -> status selesai/berjalan bisa ikut berubah.
+                        app(ProgressService::class)->recomputeNodeStatus($baseNode->fresh());
                     }
 
                     $approvedCount++;

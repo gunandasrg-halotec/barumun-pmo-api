@@ -50,18 +50,11 @@ class ProgressService
             throw new \RuntimeException('Realisasi volume atau realisasi biaya harus diisi (tidak boleh keduanya 0).');
         }
 
-        // Guard: node sudah ditandai selesai (remaining_volume = 0)
-        $isCompleted = ProgressEntry::where('wbd_node_id', $node->id)
-            ->whereIn('status', [
-                ProgressStatus::APPROVED->value,
-                ProgressStatus::AUTO_APPROVED->value,
-                ProgressStatus::PENDING_PM_APPROVAL->value,
-            ])
-            ->whereNotNull('remaining_volume')
-            ->where('remaining_volume', 0)
-            ->exists();
-
-        if ($isCompleted) {
+        // Guard: node sudah ditandai selesai. Memakai kolom status (satu sumber
+        // kebenaran yang sama dengan badge di halaman WBD & Progress), bukan lagi
+        // remaining_volume = 0 — supaya tidak ada kondisi "tampil Berjalan tapi
+        // input ditolak".
+        if ($node->status === 'DONE') {
             throw new \RuntimeException(
                 'Pekerjaan ini sudah ditandai selesai. Tidak dapat menambahkan progress baru.'
             );
@@ -201,6 +194,9 @@ class ProgressService
 
             $progress->update(['remaining_cost' => $remainingCost]);
 
+            // Snapshot status item berdasarkan "Sisa Biaya Estimasi" yang baru disimpan.
+            $this->recomputeNodeStatus($node);
+
             // Susun baris alasan overrun (dipakai bersama untuk notifikasi in-app & WhatsApp)
             $reasonLines = [];
             if ($isOverVolume) {
@@ -295,6 +291,45 @@ class ProgressService
         });
     }
 
+
+    /**
+     * Set kolom status item WBD (ACTIVE = berjalan, DONE = selesai).
+     *
+     * Aturan bisnis (dikonfirmasi user): item dinyatakan SELESAI bila nilai
+     * "Sisa Biaya Estimasi" yang disimpan user pada entri progress = 0. Volume
+     * realisasi TIDAK dipakai sebagai acuan, karena ada pekerjaan under-scoping
+     * (realisasi volume < rencana volume tapi dinyatakan selesai).
+     *
+     * Field ini snapshot: di-update setiap kali kondisi bisa berubah — simpan
+     * progress, approve, reject, dan merge revisi WBD (yang menggeser sisa biaya).
+     * Nilai acuan diambil dari entri APPROVED/AUTO_APPROVED terakhir supaya entri
+     * yang masih menunggu persetujuan belum mengubah status.
+     *
+     * Catatan: menurut user kolom sisa biaya tidak akan pernah negatif. Kalau toh
+     * terjadi (mis. biaya realisasi melebihi sisa sehingga form menghitung negatif),
+     * diperlakukan sama dengan 0 — sama-sama berarti tidak ada lagi biaya yang
+     * dibutuhkan, sehingga item tidak nyangkut "berjalan" selamanya.
+     */
+    public function recomputeNodeStatus(WbdNode $node): void
+    {
+        $latest = ProgressEntry::where('wbd_node_id', $node->id)
+            ->whereIn('status', [
+                ProgressStatus::APPROVED->value,
+                ProgressStatus::AUTO_APPROVED->value,
+            ])
+            ->whereNotNull('remaining_cost')
+            ->orderByDesc('progress_date')
+            ->orderByDesc('created_at')
+            ->first();
+
+        $isDone = $latest !== null && (float) $latest->remaining_cost <= 0.0;
+        $new = $isDone ? 'DONE' : 'ACTIVE';
+
+        if ($node->status !== $new) {
+            $node->update(['status' => $new]);
+        }
+    }
+
     /**
      * Approve a pending progress entry.
      * - PENDING_PM_APPROVAL → hanya Manajer Kebun
@@ -324,6 +359,11 @@ class ProgressService
             ]);
 
             $this->auditLog->logApprove('progress_entry', $progress->id);
+
+            // Entri yang baru disetujui bisa jadi acuan sisa biaya terbaru.
+            if ($progress->wbdNode) {
+                $this->recomputeNodeStatus($progress->wbdNode);
+            }
 
             $fresh = $progress->fresh(['wbdNode', 'project', 'enteredByUser']);
             $nodeName = $fresh->wbdNode->name ?? '-';
@@ -373,6 +413,11 @@ class ProgressService
             ]);
 
             $this->auditLog->logReject('progress_entry', $progress->id, $reason);
+
+            // Penolakan bisa mengembalikan acuan ke entri sebelumnya.
+            if ($progress->wbdNode) {
+                $this->recomputeNodeStatus($progress->wbdNode);
+            }
 
             $fresh = $progress->fresh(['wbdNode', 'project', 'enteredByUser']);
             $nodeName = $fresh->wbdNode->name ?? '-';
