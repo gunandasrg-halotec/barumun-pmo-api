@@ -125,9 +125,14 @@ class GanttController extends Controller
 
         $ganttData = $nodes->map(function ($node) use ($progressByNode, $actualDatesByNode, $isActiveVersion, $totalBaselineCost, $today) {
             $actualVolume    = (float) ($progressByNode[$node->id] ?? 0);
-            $progressPercent = ($isActiveVersion && $node->volume && $node->volume > 0)
-                ? min(100, round(($actualVolume / $node->volume) * 100, 2))
-                : 0;
+            // Item berstatus DONE (sisa biaya estimasi = 0, di-set saat input progress) dianggap 100%
+            // walau volume realisasi < rencana (under-scoping). Satu sumber kebenaran dengan halaman Progress/WBD.
+            $isDone = $isActiveVersion && $node->node_type === 'ITEM' && $node->status === 'DONE';
+            $progressPercent = $isDone
+                ? 100
+                : (($isActiveVersion && $node->volume && $node->volume > 0)
+                    ? min(100, round(($actualVolume / $node->volume) * 100, 2))
+                    : 0);
 
             $weightPercent = $totalBaselineCost > 0
                 ? round(((float) $node->planned_cost / $totalBaselineCost) * 100, 2)
@@ -142,7 +147,7 @@ class GanttController extends Controller
                 $dateRow = $actualDatesByNode[$node->id] ?? null;
                 $actualStartDate = $dateRow['first_date'] ?? null;
 
-                $isCompleted = $node->volume && $node->volume > 0 && $actualVolume >= (float) $node->volume;
+                $isCompleted = $isDone || ($node->volume && $node->volume > 0 && $actualVolume >= (float) $node->volume);
                 if ($isCompleted) {
                     $actualEndDate = $dateRow['last_date'] ?? null;
                 }
