@@ -29,12 +29,16 @@ class ProgressRequest extends FormRequest
             'store' => [
                 'wbd_node_id'     => ['required', 'uuid', 'exists:wbd_nodes,id'],
                 'progress_date'   => ['required', 'date'],
-                // Minimal salah satu dari volume atau biaya harus diisi (>0) — bisa saja hanya
-                // ada realisasi volume tanpa biaya, atau sebaliknya hanya biaya tanpa volume.
+                // Minimal salah satu dari volume atau biaya harus diisi (>0), KECUALI item dibatalkan:
+                // realisasi 0 dengan sisa volume = 0 dan sisa biaya = 0 (item ditutup sebagai selesai).
                 'progress_volume' => ['nullable', 'numeric', 'min:0', function ($attribute, $value, $fail) {
                     $vol  = (float) ($value ?? 0);
                     $cost = (float) ($this->input('actual_cost') ?? 0);
-                    if ($vol <= 0 && $cost <= 0) {
+                    $remVol  = $this->input('remaining_volume');
+                    $remCost = $this->input('remaining_cost');
+                    $isCancel = $remVol !== null && $remVol !== '' && (float) $remVol == 0.0
+                        && $remCost !== null && $remCost !== '' && (float) $remCost == 0.0;
+                    if ($vol <= 0 && $cost <= 0 && !$isCancel) {
                         $fail('Realisasi volume atau realisasi biaya harus diisi (tidak boleh keduanya 0).');
                     }
                 }],

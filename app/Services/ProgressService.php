@@ -46,7 +46,11 @@ class ProgressService
 
         // Guard: minimal salah satu dari volume atau biaya realisasi harus diisi (>0) —
         // bisa saja hanya ada realisasi volume tanpa biaya, atau sebaliknya.
-        if (((float) ($data['progress_volume'] ?? 0)) <= 0 && ((float) ($data['actual_cost'] ?? 0)) <= 0) {
+        // Pengecualian: item dibatalkan (tidak jadi dikerjakan) — realisasi 0 dengan sisa volume
+        // dan sisa biaya eksplisit 0. Entri ini menutup item sehingga status menjadi selesai
+        // (recomputeNodeStatus: sisa biaya 0 => DONE) tanpa menambah realisasi.
+        $isCancel = self::isCancellation($data);
+        if (!$isCancel && ((float) ($data['progress_volume'] ?? 0)) <= 0 && ((float) ($data['actual_cost'] ?? 0)) <= 0) {
             throw new \RuntimeException('Realisasi volume atau realisasi biaya harus diisi (tidak boleh keduanya 0).');
         }
 
@@ -310,6 +314,16 @@ class ProgressService
      * diperlakukan sama dengan 0 — sama-sama berarti tidak ada lagi biaya yang
      * dibutuhkan, sehingga item tidak nyangkut "berjalan" selamanya.
      */
+    /** Realisasi volume & biaya 0 dengan sisa volume dan sisa biaya diisi 0 = item dibatalkan. */
+    public static function isCancellation(array $data): bool
+    {
+        $filled = fn ($v) => $v !== null && $v !== '';
+        return ((float) ($data['progress_volume'] ?? 0)) <= 0
+            && ((float) ($data['actual_cost'] ?? 0)) <= 0
+            && $filled($data['remaining_volume'] ?? null) && (float) $data['remaining_volume'] == 0.0
+            && $filled($data['remaining_cost'] ?? null) && (float) $data['remaining_cost'] == 0.0;
+    }
+
     public function recomputeNodeStatus(WbdNode $node): void
     {
         $latest = ProgressEntry::where('wbd_node_id', $node->id)
